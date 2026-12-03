@@ -68,7 +68,22 @@ class placement extends \core_ai\placement {
             'generate_text' => \core_ai\aiactions\generate_text::class,
             'generate_image' => \core_ai\aiactions\generate_image::class,
         ];
+        // Core lists the actions of all placements in the AI settings of an activity
+        // without removing duplicates. Actions that another placement already offers
+        // are left out here, so that each action appears only once there.
+        $offeredelsewhere = [];
+        foreach (\core_ai\manager::get_placements_available_in_context($context) as $component => $placementclass) {
+            if ($component === generator::COMPONENT) {
+                continue;
+            }
+            foreach ($placementclass::get_actions_available($context, $checkcontext) as $action) {
+                $offeredelsewhere[] = $action['action'] ?? '';
+            }
+        }
         foreach ($classes as $name => $class) {
+            if (in_array($name, $offeredelsewhere, true)) {
+                continue;
+            }
             if (!generator::is_available($context, $checkcontext, $class)) {
                 continue;
             }

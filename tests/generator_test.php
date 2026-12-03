@@ -58,6 +58,12 @@ final class generator_test extends \advanced_testcase {
         $this->context = \context_course::instance($this->course->id);
         $this->teacher = $generator->create_and_enrol($this->course, 'editingteacher');
         $this->student = $generator->create_and_enrol($this->course, 'student');
+        // Other placements stay off, so that the actions of this placement are tested alone.
+        foreach (array_keys(\core_component::get_plugin_list('aiplacement')) as $name) {
+            if ($name !== 'aiauthoring') {
+                \core\plugininfo\aiplacement::enable_plugin($name, 0);
+            }
+        }
     }
 
     /**
@@ -261,5 +267,31 @@ final class generator_test extends \advanced_testcase {
         $this->assertTrue((new generation_result(true, 'Text', 'length', ''))->is_truncated());
         $this->assertTrue((new generation_result(true, 'Text', 'max_tokens', ''))->is_truncated());
         $this->assertFalse((new generation_result(true, 'Text', 'stop', ''))->is_truncated());
+    }
+
+    /**
+     * An action that another placement offers appears only once in the AI settings of an activity.
+     */
+    public function test_actions_not_listed_twice_with_editor_placement(): void {
+        set_config('enabled', 1, generator::COMPONENT);
+        $this->create_ai_provider(['generate_text', 'generate_image'], \aiprovider_openai\provider::class);
+        $page = $this->getDataGenerator()->create_module('page', ['course' => $this->course->id]);
+        $modcontext = \context_module::instance($page->cmid);
+        $this->setAdminUser();
+
+        $this->assertSame(
+            ['generate_text', 'generate_image'],
+            array_column(placement::get_actions_available($modcontext, false), 'action')
+        );
+
+        \core\plugininfo\aiplacement::enable_plugin('editor', 1);
+        $editoractions = array_column(\aiplacement_editor\placement::get_actions_available($modcontext, false), 'action');
+        $ownactions = array_column(placement::get_actions_available($modcontext, false), 'action');
+        $this->assertEmpty(array_intersect($editoractions, $ownactions));
+
+        $all = array_column(\core_ai\manager::get_placement_actions_available($modcontext, false), 'action');
+        $this->assertSame(count($all), count(array_unique($all)));
+        $this->assertContains('generate_text', $all);
+        $this->assertContains('generate_image', $all);
     }
 }
