@@ -17,6 +17,7 @@
 namespace aiplacement_aiauthoring;
 
 use core_ai\ai_test_trait;
+use core_ai\aiactions\generate_image;
 use core_ai\aiactions\generate_text;
 use PHPUnit\Framework\Attributes\CoversClass;
 
@@ -33,6 +34,7 @@ require_once(__DIR__ . '/../../../tests/ai_test_trait.php');
 #[CoversClass(generator::class)]
 #[CoversClass(placement::class)]
 #[CoversClass(generation_result::class)]
+#[CoversClass(image_result::class)]
 final class generator_test extends \advanced_testcase {
     use ai_test_trait;
 
@@ -59,12 +61,102 @@ final class generator_test extends \advanced_testcase {
     }
 
     /**
-     * The placement offers only the action generate_text and only in course context.
+     * The placement offers text and image generation in course and activity context.
      */
-    public function test_placement_offers_generate_text_in_course_context_only(): void {
-        $this->assertSame([generate_text::class], placement::get_action_list());
+    public function test_placement_offers_actions_in_course_and_module_context(): void {
+        $page = $this->getDataGenerator()->create_module('page', ['course' => $this->course->id]);
+        $modcontext = \context_module::instance($page->cmid);
+
+        $this->assertSame([generate_text::class, generate_image::class], placement::get_action_list());
         $this->assertTrue(placement::is_available_in_context($this->context));
+        $this->assertTrue(placement::is_available_in_context($modcontext));
         $this->assertFalse(placement::is_available_in_context(\context_system::instance()));
+        $this->assertFalse(placement::is_available_in_context(\context_user::instance($this->teacher->id)));
+    }
+
+    /**
+     * Image generation needs its own provider; text alone is not enough.
+     */
+    public function test_image_needs_provider_with_image_action(): void {
+        set_config('enabled', 1, generator::COMPONENT);
+        $this->create_ai_provider(['generate_text'], \aiprovider_openai\provider::class);
+        $this->setUser($this->teacher);
+
+        $this->assertTrue(generator::is_available($this->context));
+        $this->assertFalse(generator::is_image_available($this->context));
+        $this->assertSame(
+            'unavailable:noproviderimage',
+            generator::get_unavailable_reason($this->context, true, generate_image::class),
+        );
+        $actions = placement::get_actions_available($this->context);
+        $this->assertSame(['generate_text'], array_column($actions, 'action'));
+    }
+
+    /**
+     * With a provider for both actions, both are offered, also in an activity.
+     */
+    public function test_both_actions_available_in_module_context(): void {
+        set_config('enabled', 1, generator::COMPONENT);
+        $this->create_ai_provider(['generate_text', 'generate_image'], \aiprovider_openai\provider::class);
+        $page = $this->getDataGenerator()->create_module('page', ['course' => $this->course->id]);
+        $modcontext = \context_module::instance($page->cmid);
+        $this->setUser($this->teacher);
+
+        $this->assertTrue(generator::is_image_available($modcontext));
+        $actions = placement::get_actions_available($modcontext);
+        $this->assertSame(['generate_text', 'generate_image'], array_column($actions, 'action'));
+    }
+
+    /**
+     * The image action can be switched off separately and needs its own capability.
+     */
+    public function test_image_action_disabled_and_capability(): void {
+        global $DB;
+        set_config('enabled', 1, generator::COMPONENT);
+        $this->create_ai_provider(['generate_text', 'generate_image'], \aiprovider_openai\provider::class);
+        set_config('generate_image', 0, generator::COMPONENT);
+        $this->setUser($this->teacher);
+
+        $this->assertSame(
+            'unavailable:actiondisabledimage',
+            generator::get_unavailable_reason($this->context, true, generate_image::class),
+        );
+
+        set_config('generate_image', 1, generator::COMPONENT);
+        $teacherrole = $DB->get_field('role', 'id', ['shortname' => 'editingteacher']);
+        assign_capability(generator::CAPABILITY_IMAGE, CAP_PROHIBIT, $teacherrole, $this->context->id);
+
+        $this->assertSame(
+            'unavailable:nocapability',
+            generator::get_unavailable_reason($this->context, true, generate_image::class),
+        );
+        $this->assertNull(generator::get_unavailable_reason($this->context));
+    }
+
+    /**
+     * Image generation is refused while unavailable and rejects unknown aspect ratios.
+     */
+    public function test_generate_image_refused(): void {
+        $this->setUser($this->teacher);
+
+        try {
+            generator::generate_image($this->context, 'Eine Eule', 'panorama');
+            $this->fail('Invalid aspect ratio accepted');
+        } catch (\coding_exception $e) {
+            $this->assertStringContainsString('panorama', $e->getMessage());
+        }
+
+        $this->expectException(\moodle_exception::class);
+        $this->expectExceptionMessage(get_string('unavailable:placementdisabled', generator::COMPONENT));
+        generator::generate_image($this->context, 'Eine Eule');
+    }
+
+    /**
+     * Only the actions of the placement may be checked.
+     */
+    public function test_unsupported_action_is_rejected(): void {
+        $this->expectException(\coding_exception::class);
+        generator::get_unavailable_reason($this->context, true, \core_ai\aiactions\summarise_text::class);
     }
 
     /**

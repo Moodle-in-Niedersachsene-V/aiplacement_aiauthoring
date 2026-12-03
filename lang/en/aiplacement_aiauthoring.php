@@ -22,12 +22,17 @@
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+$string['aiauthoring:generate_image'] = 'Generate AI images in the authoring tool';
 $string['aiauthoring:generate_text'] = 'Generate AI text in the AI authoring workshop';
+$string['error:noimage'] = 'The AI provider did not return an image. Please try again with a different description.';
 $string['error:policynotaccepted'] = 'You need to accept the AI usage policy before you can use AI features.';
 $string['pluginname'] = 'AI authoring workshop placement';
 $string['privacy:metadata'] = 'The AI authoring workshop placement does not store any personal data. Requests and the acceptance of the AI usage policy are stored by the Moodle AI subsystem.';
 $string['unavailable:actiondisabled'] = 'The action "Generate text" is disabled for the AI authoring workshop placement.';
+$string['unavailable:actiondisabledimage'] = 'The action "Generate image" is disabled for the AI authoring workshop placement.';
 $string['unavailable:disabledincourse'] = 'AI tools are disabled in this course.';
 $string['unavailable:nocapability'] = 'You do not have permission to use the AI authoring workshop placement.';
 $string['unavailable:noprovider'] = 'No AI provider with the action "Generate text" is enabled on this site.';
+$string['unavailable:noproviderimage'] = 'No AI provider with the action "Generate image" is enabled on this site.';
 $string['unavailable:placementdisabled'] = 'The AI authoring workshop placement is disabled on this site.';
+$string['unavailable:wrongcontext'] = 'The AI authoring workshop placement can only be used in courses and activities.';

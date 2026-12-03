@@ -16,11 +16,12 @@
 
 namespace aiplacement_aiauthoring;
 
+use core_ai\aiactions\generate_image;
 use core_ai\aiactions\generate_text;
 use core_ai\manager;
 
 /**
- * Sends text generation requests through the Moodle AI subsystem.
+ * Sends text and image generation requests through the Moodle AI subsystem.
  *
  * All checks that decide whether a person may use AI here live in this class:
  * placement enabled, capability, action enabled for the placement, an enabled
@@ -37,6 +38,12 @@ class generator {
     /** @var string Capability needed to generate text. */
     public const CAPABILITY = 'aiplacement/aiauthoring:generate_text';
 
+    /** @var string Capability needed to generate images. */
+    public const CAPABILITY_IMAGE = 'aiplacement/aiauthoring:generate_image';
+
+    /** @var string[] Aspect ratios understood by the Moodle AI subsystem. */
+    public const ASPECT_RATIOS = ['square', 'landscape', 'portrait'];
+
     /**
      * Whether the site administrator has enabled this placement.
      *
@@ -48,43 +55,88 @@ class generator {
     }
 
     /**
-     * Whether the current user can generate text in the context.
+     * Whether the current user can use an AI action in the context.
      *
-     * @param \context $context The course context.
-     * @param bool $checkcontext Whether to check the course level AI settings.
+     * @param \context $context The course or activity context.
+     * @param bool $checkcontext Whether to check the course and activity level AI settings.
+     * @param string $actionclass The action class, generate_text or generate_image.
      * @return bool
      */
-    public static function is_available(\context $context, bool $checkcontext = true): bool {
-        return self::get_unavailable_reason($context, $checkcontext) === null;
+    public static function is_available(
+        \context $context,
+        bool $checkcontext = true,
+        string $actionclass = generate_text::class,
+    ): bool {
+        return self::get_unavailable_reason($context, $checkcontext, $actionclass) === null;
     }
 
     /**
-     * Get the reason why text generation is not available, or null if it is.
+     * Whether the current user can generate images in the context.
+     *
+     * @param \context $context The course or activity context.
+     * @return bool
+     */
+    public static function is_image_available(\context $context): bool {
+        return self::is_available($context, true, generate_image::class);
+    }
+
+    /**
+     * Get the reason why an AI action is not available, or null if it is.
      *
      * The reason is a language string key of this component.
      *
-     * @param \context $context The course context.
-     * @param bool $checkcontext Whether to check the course level AI settings.
+     * @param \context $context The course or activity context.
+     * @param bool $checkcontext Whether to check the course and activity level AI settings.
+     * @param string $actionclass The action class, generate_text or generate_image.
      * @return string|null
      */
-    public static function get_unavailable_reason(\context $context, bool $checkcontext = true): ?string {
+    public static function get_unavailable_reason(
+        \context $context,
+        bool $checkcontext = true,
+        string $actionclass = generate_text::class,
+    ): ?string {
+        if (!in_array($actionclass, placement::get_action_list(), true)) {
+            throw new \coding_exception('Unsupported AI action: ' . $actionclass);
+        }
+        $isimage = $actionclass === generate_image::class;
         if (!self::is_placement_enabled()) {
             return 'unavailable:placementdisabled';
         }
-        if (!has_capability(self::CAPABILITY, $context)) {
+        if (!placement::is_available_in_context($context)) {
+            return 'unavailable:wrongcontext';
+        }
+        if (!has_capability($isimage ? self::CAPABILITY_IMAGE : self::CAPABILITY, $context)) {
             return 'unavailable:nocapability';
         }
         $manager = \core\di::get(manager::class);
-        if (!$manager->is_action_enabled(self::COMPONENT, generate_text::class)) {
-            return 'unavailable:actiondisabled';
+        if (!$manager->is_action_enabled(self::COMPONENT, $actionclass)) {
+            return $isimage ? 'unavailable:actiondisabledimage' : 'unavailable:actiondisabled';
         }
-        if (!$manager->is_action_available(generate_text::class)) {
-            return 'unavailable:noprovider';
+        if (!$manager->is_action_available($actionclass)) {
+            return $isimage ? 'unavailable:noproviderimage' : 'unavailable:noprovider';
         }
-        if ($checkcontext && !$manager->is_action_enabled_in_context($context, generate_text::class)) {
+        if ($checkcontext && !$manager->is_action_enabled_in_context($context, $actionclass)) {
             return 'unavailable:disabledincourse';
         }
         return null;
+    }
+
+    /**
+     * Throw if the current user may not run the action or has not accepted the policy.
+     *
+     * @param \context $context The course or activity context.
+     * @param string $actionclass The action class.
+     * @throws \moodle_exception
+     */
+    private static function require_usable(\context $context, string $actionclass): void {
+        global $USER;
+        $reason = self::get_unavailable_reason($context, true, $actionclass);
+        if ($reason !== null) {
+            throw new \moodle_exception($reason, self::COMPONENT);
+        }
+        if (!self::has_accepted_policy($USER->id)) {
+            throw new \moodle_exception('error:policynotaccepted', self::COMPONENT);
+        }
     }
 
     /**
@@ -115,7 +167,7 @@ class generator {
      * Throws if the user may not use AI here. A failure of the AI provider is
      * returned in the result so that the page can show the message.
      *
-     * @param \context $context The course context.
+     * @param \context $context The course or activity context.
      * @param string $prompttext The complete prompt.
      * @return generation_result
      * @throws \moodle_exception If generation is not available or the policy is not accepted.
@@ -123,13 +175,7 @@ class generator {
     public static function generate_text(\context $context, string $prompttext): generation_result {
         global $USER;
 
-        $reason = self::get_unavailable_reason($context);
-        if ($reason !== null) {
-            throw new \moodle_exception($reason, self::COMPONENT);
-        }
-        if (!self::has_accepted_policy($USER->id)) {
-            throw new \moodle_exception('error:policynotaccepted', self::COMPONENT);
-        }
+        self::require_usable($context, generate_text::class);
 
         $action = new generate_text(
             contextid: $context->id,
@@ -144,6 +190,52 @@ class generator {
             content: (string) ($data['generatedcontent'] ?? ''),
             finishreason: (string) ($data['finishreason'] ?? ''),
             errormessage: $response->get_errormessage(),
+        );
+    }
+
+    /**
+     * Generate one image for the current user.
+     *
+     * The image is stored by the provider in the draft area of the user. The
+     * caller copies it to its own file area; draft files are cleaned up by cron.
+     *
+     * @param \context $context The course or activity context.
+     * @param string $prompttext The image description.
+     * @param string $aspectratio One of square, landscape or portrait.
+     * @return image_result
+     * @throws \moodle_exception If generation is not available or the policy is not accepted.
+     */
+    public static function generate_image(
+        \context $context,
+        string $prompttext,
+        string $aspectratio = 'landscape',
+    ): image_result {
+        global $USER;
+
+        if (!in_array($aspectratio, self::ASPECT_RATIOS, true)) {
+            throw new \coding_exception('Invalid aspect ratio: ' . $aspectratio);
+        }
+        self::require_usable($context, generate_image::class);
+
+        $action = new generate_image(
+            contextid: $context->id,
+            userid: $USER->id,
+            prompttext: $prompttext,
+            quality: 'standard',
+            aspectratio: $aspectratio,
+            numimages: 1,
+            style: 'natural',
+        );
+        $response = \core\di::get(manager::class)->process_action($action);
+        $data = $response->get_response_data();
+        $file = $data['draftfile'] ?? null;
+        $success = $response->get_success() && $file instanceof \stored_file;
+
+        return new image_result(
+            success: $success,
+            draftfile: $success ? $file : null,
+            revisedprompt: (string) ($data['revisedprompt'] ?? ''),
+            errormessage: $success ? '' : ($response->get_errormessage() ?: get_string('error:noimage', self::COMPONENT)),
         );
     }
 }

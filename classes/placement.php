@@ -17,10 +17,11 @@
 namespace aiplacement_aiauthoring;
 
 /**
- * AI placement for the AI authoring workshop (local_aiauthoring).
+ * AI placement for the authoring tool (mod_learningunit).
  *
- * The placement is the only way the authoring workshop talks to the Moodle AI
- * subsystem. Site administrators enable or disable it under AI placements.
+ * The placement is the only way the authoring tool talks to the Moodle AI
+ * subsystem. Site administrators enable or disable it under AI placements and
+ * choose which of the two actions (text, image) it may use.
  *
  * @package    aiplacement_aiauthoring
  * @copyright  2026 Moodle in Niedersachsen e. V.
@@ -35,18 +36,19 @@ class placement extends \core_ai\placement {
     public static function get_action_list(): array {
         return [
             \core_ai\aiactions\generate_text::class,
+            \core_ai\aiactions\generate_image::class,
         ];
     }
 
     /**
-     * The authoring workshop works in course context only.
+     * The authoring tool works in course and activity context.
      *
      * @param \context $context The context to check.
      * @return bool Whether the placement is available in the context.
      */
     #[\Override]
     public static function is_available_in_context(\context $context): bool {
-        return $context->contextlevel == CONTEXT_COURSE;
+        return in_array((int) $context->contextlevel, [CONTEXT_COURSE, CONTEXT_MODULE], true);
     }
 
     /**
@@ -58,15 +60,24 @@ class placement extends \core_ai\placement {
      */
     #[\Override]
     public static function get_actions_available(\context $context, bool $checkcontext = true): array {
-        if (!self::is_available_in_context($context) || !generator::is_available($context, $checkcontext)) {
+        if (!self::is_available_in_context($context)) {
             return [];
         }
-        return [
-            [
-                'action' => 'generate_text',
-                'buttontext' => get_string('action_generate_text', 'core_ai'),
-                'title' => get_string('action_generate_text_desc', 'core_ai'),
-            ],
+        $actions = [];
+        $classes = [
+            'generate_text' => \core_ai\aiactions\generate_text::class,
+            'generate_image' => \core_ai\aiactions\generate_image::class,
         ];
+        foreach ($classes as $name => $class) {
+            if (!generator::is_available($context, $checkcontext, $class)) {
+                continue;
+            }
+            $actions[] = [
+                'action' => $name,
+                'buttontext' => get_string('action_' . $name, 'core_ai'),
+                'title' => get_string('action_' . $name . '_desc', 'core_ai'),
+            ];
+        }
+        return $actions;
     }
 }

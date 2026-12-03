@@ -37,4 +37,13 @@ $capabilities = [
             'manager' => CAP_ALLOW,
         ],
     ],
+    'aiplacement/aiauthoring:generate_image' => [
+        'riskbitmask' => RISK_SPAM,
+        'captype' => 'write',
+        'contextlevel' => CONTEXT_COURSE,
+        'archetypes' => [
+            'editingteacher' => CAP_ALLOW,
+            'manager' => CAP_ALLOW,
+        ],
+    ],
 ];
